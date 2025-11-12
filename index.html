@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Speech Studio — Auto Language Detection & Translation</title>
+  <style>
+    :root{--bg:#0f1724;--card:#0b1220;--accent:#7dd3fc;--muted:#94a3b8;--glass:rgba(255,255,255,0.03)}
+    *{box-sizing:border-box}
+    body{margin:0;font-family:Inter,ui-sans-serif,system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial;color:#e6eef6;background:linear-gradient(180deg,#071025 0%,#081426 60%);min-height:100vh;display:flex;align-items:center;justify-content:center;padding:28px}
+    .wrap{width:100%;max-width:980px}
+    header{display:flex;align-items:center;gap:14px;margin-bottom:18px}
+    .logo{width:60px;height:60px;border-radius:12px;background:linear-gradient(135deg,var(--accent),#60a5fa);display:flex;align-items:center;justify-content:center;color:#022; font-weight:700}
+    .title h1{margin:0;font-size:20px}
+    .title p{margin:0;color:var(--muted);font-size:13px}
+    .grid{display:grid;grid-template-columns:1fr 380px;gap:18px}
+    .card{background:var(--card);padding:16px;border-radius:12px;box-shadow:0 6px 20px rgba(2,6,23,0.6);border:1px solid rgba(255,255,255,0.03)}
+    .controls{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}
+    button{background:linear-gradient(180deg,#0ea5e9,#0284c7);border:none;color:white;padding:10px 12px;border-radius:10px;font-weight:600;cursor:pointer}
+    button.ghost{background:transparent;border:1px solid rgba(255,255,255,0.06);color:var(--muted);font-weight:600}
+    .status{font-size:13px;color:var(--muted);margin-left:8px}
+    select,input[type=range]{background:transparent;border:1px solid rgba(255,255,255,0.04);padding:8px;border-radius:8px;color:inherit}
+    #transcript, #translation{min-height:160px;white-space:pre-wrap;overflow:auto;padding:12px;border-radius:8px;background:linear-gradient(180deg,rgba(255,255,255,0.01),rgba(255,255,255,0.015));border:1px dashed rgba(255,255,255,0.03);margin-bottom:12px}
+    .detected-language{font-size:14px;margin-bottom:6px;color:var(--accent)}
+    .side .section{margin-bottom:14px}
+    label{display:block;font-size:13px;margin-bottom:6px;color:var(--muted)}
+    .voice-list{max-height:140px;overflow:auto;border-radius:8px;padding:8px;background:var(--glass)}
+    .small{font-size:13px;padding:8px 10px;border-radius:8px}
+    footer{margin-top:14px;color:var(--muted);font-size:13px;text-align:center}
+    @media (max-width:900px){.grid{grid-template-columns:1fr;}.side{order:-1}}
+  </style>
+</head>
+<body>
+  <main class="wrap">
+    <header>
+      <div class="logo">SS</div>
+      <div class="title">
+        <h1>Speech Studio</h1>
+        <p>Upload, detect language, translate & speak</p>
+      </div>
+    </header>
+
+    <div class="grid">
+      <section class="card main">
+        <div class="controls">
+          <button id="startBtn">Start Listening</button>
+          <button id="stopBtn" class="ghost">Stop</button>
+          <button id="clearBtn" class="ghost">Clear</button>
+          <input type="file" id="fileInput" accept=".txt,.pdf,.docx" style="display:none" />
+          <button id="uploadBtn">📂 Upload File</button>
+          <div class="status" id="status">Idle</div>
+        </div>
+
+        <div class="detected-language" id="detectedLanguage">Detected Language: N/A</div>
+        <div id="transcript" contenteditable="true">Say something — your words or uploaded text will appear here.</div>
+        <div id="translation">Translation (to English) will appear here.</div>
+
+        <div style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap">
+          <button id="copyBtn" class="ghost">Copy Text</button>
+          <button id="downloadBtn" class="ghost">Download .txt</button>
+          <button id="exportPdfBtn" class="ghost">Export PDF</button>
+        </div>
+      </section>
+
+      <aside class="card side">
+        <div class="section">
+          <label for="voiceSelect">Text-to-speech voice</label>
+          <select id="voiceSelect"></select>
+        </div>
+        <div class="section">
+          <label>Rate <span id="rateVal">1</span></label>
+          <input type="range" id="rate" min="0.5" max="2" step="0.1" value="1">
+        </div>
+        <div class="section">
+          <label>Pitch <span id="pitchVal">1</span></label>
+          <input type="range" id="pitch" min="0" max="2" step="0.1" value="1">
+        </div>
+        <div class="section">
+          <button id="speakBtn">Speak Transcript</button>
+          <button id="stopSpeakBtn" class="ghost">Stop Speaking</button>
+        </div>
+      </aside>
+    </div>
+
+    <footer class="card">Built with Web Speech API & automatic language detection + translation!</footer>
+  </main>
+
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/2.10.377/pdf.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+  <script src="https://unpkg.com/franc-min@5.0.0/dist/franc-min.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+  <script>
+    const $ = id => document.getElementById(id);
+    const transcriptEl = $('transcript');
+    const translationEl = $('translation');
+    const detectedEl = $('detectedLanguage');
+    const uploadBtn = $('uploadBtn');
+    const fileInput = $('fileInput');
+    const statusEl = $('status');
+
+    uploadBtn.addEventListener('click', ()=> fileInput.click());
+    fileInput.addEventListener('change', handleFile);
+
+    async function handleFile(e){
+      const file = e.target.files[0];
+      if(!file) return;
+      const name = file.name.toLowerCase();
+      statusEl.textContent = 'Reading file...';
+
+      let text = '';
+      if(name.endsWith('.txt')){
+        text = await file.text();
+        processText(text);
+      } else if(name.endsWith('.pdf')){
+        const arrayBuffer = await file.arrayBuffer();
+        const pdf = await pdfjsLib.getDocument({data: arrayBuffer}).promise;
+        for(let i=1;i<=pdf.numPages;i++){
+          const page = await pdf.getPage(i);
+          const content = await page.getTextContent();
+          text += content.items.map(it=>it.str).join(' ') + '\n';
+        }
+        processText(text);
+      } else if(name.endsWith('.docx')){
+        const reader = new FileReader();
+        reader.onload = async function(ev){
+          const arrayBuffer = ev.target.result;
+          const zip = await JSZip.loadAsync(arrayBuffer);
+          const xml = await zip.file('word/document.xml').async('string');
+          text = xml.replace(/<[^>]+>/g,' ');
+          processText(text);
+        };
+        reader.readAsArrayBuffer(file);
+      } else { alert('Unsupported file type.'); return; }
+    }
+
+    async function processText(text){
+      transcriptEl.textContent = text;
+      // Detect language using franc-min
+      const langCode = franc(text);
+      let langName = 'Unknown';
+      switch(langCode){
+        case 'eng': langName='English 🇬🇧'; break;
+        case 'fra': langName='French 🇫🇷'; break;
+        case 'ara': langName='Arabic 🇸🇦'; break;
+        case 'spa': langName='Spanish 🇪🇸'; break;
+        default: langName='Unknown';
+      }
+      detectedEl.textContent = 'Detected Language: ' + langName;
+
+      // Translate to English using LibreTranslate API
+      if(langCode !== 'eng' && langCode !== 'und'){
+        try{
+          const res = await fetch('https://libretranslate.de/translate',{
+            method:'POST',
+            headers:{'Content-Type':'application/json'},
+            body:JSON.stringify({q:text,source:langCode==='und'?'auto':langCode,target:'en'})
+          });
+          const data = await res.json();
+          translationEl.textContent = data.translatedText;
+        }catch(e){ translationEl.textContent='Translation failed'; }
+      } else { translationEl.textContent = 'Translation not needed'; }
+
+      statusEl.textContent = 'File processed';
+    }
+
+    // Speech Recognition
+    const startBtn = $('startBtn');
+    const stopBtn = $('stopBtn');
+    let recognition;
+    if('webkitSpeechRecognition' in window || 'SpeechRecognition' in window){
+      const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+      recognition = new SpeechRecognition();
+      recognition.continuous = true;
+      recognition.interimResults = true;
+
+      recognition.onresult = (event)=>{
+        let text = '';
+        for(let i=event.resultIndex;i<event.results.length;i++){
+          text += event.results[i][0].transcript;
+        }
+        transcriptEl.textContent = text;
+      };
+
+      recognition.onerror = (event)=>{ statusEl.textContent='Error: '+event.error; };
+      recognition.onend = ()=>{ statusEl.textContent='Idle'; };
+    }
+
+    startBtn.addEventListener('click', ()=>{
+      if(recognition){ recognition.start(); statusEl.textContent='Listening...'; }
+    });
+    stopBtn.addEventListener('click', ()=>{ if(recognition) recognition.stop(); });
+
+    // Copy, Download, PDF
+    $('copyBtn').addEventListener('click', ()=> navigator.clipboard.writeText(transcriptEl.textContent));
+    $('downloadBtn').addEventListener('click', ()=>{
+      const blob = new Blob([transcriptEl.textContent], { type: 'text/plain' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download='transcript.txt'; a.click();
+      URL.revokeObjectURL(url);
+    });
+    $('exportPdfBtn').addEventListener('click', ()=>{
+      const { jsPDF } = window.jspdf;
+      const doc = new jsPDF();
+      doc.text(transcriptEl.textContent,10,10);
+      doc.save('transcript.pdf');
+    });
+
+    // Text-to-speech
+    const synth = window.speechSynthesis;
+    const voiceSelectEl = $('voiceSelect');
+    const rateEl = $('rate'); const pitchEl = $('pitch');
+    const rateVal = $('rateVal'); const pitchVal = $('pitchVal');
+    const speakBtn = $('speakBtn'); const stopSpeakBtn = $('stopSpeakBtn');
+
+    let voices = [];
+    function loadVoices(){
+      voices = synth.getVoices();
+      voiceSelectEl.innerHTML = voices.map((v,i)=>`<option value="${i}">${v.name} — ${v.lang}${v.default? ' (default)':''}</option>`).join('');
+    }
+    synth.onvoiceschanged = loadVoices;
+    loadVoices();
+
+    rateEl.addEventListener('input', ()=> rateVal.textContent=rateEl.value);
+    pitchEl.addEventListener('input', ()=> pitchVal.textContent=pitchEl.value);
+
+    speakBtn.addEventListener('click', ()=>{
+      const text = transcriptEl.innerText.trim(); 
+      if(!text) return alert('Nothing to speak');
+      if(synth.speaking) synth.cancel();
+      const u = new SpeechSynthesisUtterance(text);
+      const selectedVoice = voices[voiceSelectEl.value];
+      if(selectedVoice) u.voice = selectedVoice;
+      u.rate=parseFloat(rateEl.value); u.pitch=parseFloat(pitchEl.value);
+      synth.speak(u);
+    });
+    stopSpeakBtn.addEventListener('click', ()=>{ if(synth.speaking) synth.cancel(); });
+
+    // Clear transcript
+    $('clearBtn').addEventListener('click', ()=>{
+      transcriptEl.textContent='';
+      translationEl.textContent='Translation (to English) will appear here.';
+      detectedEl.textContent='Detected Language: N/A';
+    });
+  </script>
+</body>
+</html>
